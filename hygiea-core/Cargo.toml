@@ -1,0 +1,118 @@
+[package]
+name = "hygiea-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Core implementation for hygiea"
+
+[lib]
+crate-type = ["rlib"]
+
+# 错误码的项目前缀：BaseErr 等 core 自带的错误都是 999 开头
+[package.metadata.hygiea]
+err_code_project_prefix = "999"
+
+[features]
+default = []
+
+
+# Application framework module
+app = ["log", "hygiea-macros/component", "dep:async-trait", "dep:dashmap", "dep:clap", "dep:config", "dep:tokio", "dep:tokio-util", "tokio/rt", "tokio/sync", "tokio/macros", "tokio/signal", "tokio/time"]
+
+# 守护进程：pid 文件（[registry] pid_file）、后台运行（DaemonArgs -d）、停掉在跑的（正常关闭）、查状态。Linux、macOS、Windows
+# （tokio/net：Windows 上停止请求走命名管道）
+app-daemon = ["app", "dep:process-wrap", "dep:sysinfo", "dep:windows", "tokio/net"]
+
+# 日志配置和初始化，可脱离 app 单独用
+log = ["datetime-iana", "dep:tracing", "dep:tracing-subscriber", "dep:tracing-log", "dep:tracing-appender", "serde/derive"]
+
+# chrono 互转桥（DateTimeUtcExt）；默认全 time，不需要 chrono 可不启用
+datetime-chrono = ["dep:chrono"]
+
+# Simulation clock; enables replacing the UTC clock source
+
+# IANA timezone and system-local datetime support
+datetime-iana = ["dep:time-tz"]
+
+# 分布式锁的 trait（DistributedLock），后端在 db / redis 组件里实现
+lock = ["hygiea-macros/lock", "dep:async-trait", "dep:tokio", "tokio/rt", "tokio/time", "dep:tracing"]
+
+# 进程内的锁 TokioLock：tokio 的 Mutex 实现 DistributedLock，不跨进程
+lock-tokio = ["lock", "dep:dashmap", "tokio/sync"]
+
+# 日志打码：#[redact] 和 to_redacted_json
+redact = ["hygiea-macros/redact"]
+
+# hygiea-db 动态配置的 #[derive(hy_live_config)]：hygiea-db 的 live-config 打开，core 只转一手，由 hygiea-db 导出
+live-config = ["hygiea-macros/live-config"]
+
+json = []
+ws-client = ["dep:tokio-tungstenite"]
+
+# All features
+full = ["app", "app-daemon", "log", "json", "ws-client", "datetime-chrono", "datetime-iana", "redact", "lock", "lock-tokio"]
+
+[dependencies]
+# Error handling (always on)
+minijinja = { workspace = true }
+parking_lot = { workspace = true }
+serde_json = { workspace = true }
+# derive 由用到的 feature 自己打开
+serde = { workspace = true }
+linkme = { workspace = true }
+ctor = { workspace = true }
+hygiea-macros = { workspace = true }
+
+# datetime 的 serde 读写模块 duration：std::time::Duration 读写成带单位的字符串（"500ms"、"1h 30m"）
+humantime-serde = { workspace = true }
+
+# 字符串工具的正则和模板编译缓存；string 模块常开，本身很轻（regex、minijinja 本来就是常开依赖）
+lru = { workspace = true }
+
+# Optional dependencies for app feature
+clap   = { workspace = true, optional = true }
+sysinfo = { workspace = true, optional = true }
+config = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
+tokio-util = { workspace = true, optional = true }
+async-trait = { workspace = true, optional = true }
+dashmap = { workspace = true, optional = true }
+# string::xxh3_64 / xxh32
+xxhash-rust = { workspace = true, features = ["xxh3", "xxh32"] }
+
+tracing = { workspace = true, optional = true }
+tracing-subscriber = { workspace = true, optional = true }
+tracing-log = { workspace = true, optional = true }
+tracing-appender = { workspace = true, optional = true }
+
+chrono = { workspace = true, optional = true }
+time = { workspace = true }
+time-tz = { workspace = true, optional = true }
+regex = { workspace = true }
+tokio-tungstenite = { workspace = true, optional = true }
+
+[dev-dependencies]
+# tests/config_template.rs 解析 config/ 下的配置模板
+toml = { workspace = true }
+# 各测试共用的工具：日志捕获、本地 HTTP 服务等
+test-support = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+tokio = { workspace = true, features = ["full", "test-util"] }
+tokio-util = { workspace = true }
+futures-util = { workspace = true }
+serial_test = { workspace = true }
+tempfile = { workspace = true }
+
+[package.metadata.docs.rs]
+all-features = true
+
+# app-daemon 在 Unix 上起后台进程（新会话）
+[target.'cfg(unix)'.dependencies]
+process-wrap = { workspace = true, optional = true }
+
+# app-daemon 在 Windows 上起后台进程（CreateProcessW，不继承句柄）
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, optional = true }

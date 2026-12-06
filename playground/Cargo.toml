@@ -1,0 +1,8 @@
+[package]
+name = "playground"
+version = "0.0.0"
+edition = "2024"
+description = "Scratch area for hygiea: investigations and parked code"
+publish = false
+
+[dev-dependencies]

@@ -1,0 +1,59 @@
+[package]
+name = "hygiea-http-client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Reqwest HTTP client and component for hygiea"
+
+[package.metadata.hygiea]
+err_code_project_prefix = "999"
+
+[features]
+default = []
+reqwest = [
+    "dep:serde",
+    "dep:serde_json",
+    "dep:tokio",
+    "dep:reqwest",
+    "dep:url",
+    "dep:bytes",
+    "dep:encoding_rs",
+    "dep:futures-util",
+    "dep:tracing",
+]
+# debug 日志：ReqwestConfig::debug 打开后日志带原文和请求头、响应头，只给测试用
+debug-log = ["reqwest"]
+# 原样发、原样收：Content-Type 任意写、内容原样发出（VerbatimRaw），非 2xx 按正常响应返回（RequestConfig::non_success_as_err），
+# 给接口调试、测试工具这类调用方用
+verbatim = ["reqwest"]
+
+[dependencies]
+hygiea-core = { workspace = true, features = ["app", "redact"] }
+serde = { workspace = true, features = ["derive"], optional = true }
+serde_json = { workspace = true, optional = true }
+tokio = { workspace = true, features = ["rt", "io-util"], optional = true }
+reqwest = { workspace = true, optional = true }
+# 再导出的 Url 能被 serde 读写，使用方可以直接写在配置里
+url = { workspace = true, features = ["serde"], optional = true }
+bytes = { workspace = true, optional = true }
+encoding_rs = { workspace = true, optional = true }
+futures-util = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
+
+[dev-dependencies]
+test-support = { workspace = true }
+# tcp::silent：建连卡住的本地地址，测 connect_timeout
+hygiea-test = { workspace = true, features = ["tcp"] }
+toml = { workspace = true }
+tokio = { workspace = true, features = ["full", "test-util"] }
+
+[[test]]
+name = "reqwest_client"
+path = "tests/reqwest_client/main.rs"
+required-features = ["reqwest"]
+
+[package.metadata.docs.rs]
+all-features = true
