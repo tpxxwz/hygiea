@@ -134,6 +134,8 @@ mod debug;
 mod error;
 mod headers;
 mod logging;
+#[cfg(feature = "manual-redirect")]
+mod redirect;
 mod request;
 mod response;
 mod retry;
@@ -151,6 +153,8 @@ pub use config::{
 pub use error::HttpClientErr;
 pub use headers::{Auth, IntoHeaders};
 pub use logging::FailedLogLevel;
+#[cfg(feature = "manual-redirect")]
+pub use redirect::RedirectHop;
 pub use request::{HttpResponse, RequestConfig};
 pub use response::{BodyStream, FromBody, FromBytes};
 pub use retry::{Retry, RetryCtx, RetryDecision, RetryFuture};

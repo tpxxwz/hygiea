@@ -232,6 +232,10 @@ mod tests {
                 url: Url::parse("http://127.0.0.1/sent?q=1").unwrap(),
                 elapsed: Duration::from_millis(42),
                 body: Bytes::new(),
+                #[cfg(feature = "manual-redirect")]
+                redirects: Vec::new(),
+                #[cfg(feature = "manual-redirect")]
+                final_url: Url::parse("http://127.0.0.1/sent?q=1").unwrap(),
             }
         }
 

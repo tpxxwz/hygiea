@@ -73,6 +73,7 @@
 | `http-client-reqwest` | `hygiea-http-client`（`reqwest`） | `hygiea::http_client::reqwest_client`：`ReqwestComponent`，在 `Resources` 中提供 `ReqwestClient`，见下文「HTTP 客户端与日志打码」 |
 | `http-client-reqwest-debug-log` | `hygiea-http-client`（`debug-log`，带上 `reqwest`） | 带原文和请求头、响应头的 debug 日志，只在 dev-dependencies 里开 |
 | `http-client-reqwest-verbatim` | `hygiea-http-client`（`verbatim`，带上 `reqwest`） | 原样发、原样收：Content-Type 任意写、内容原样发出（`VerbatimRaw`），非 2xx 按正常响应返回，给接口调试、测试工具这类调用方用 |
+| `http-client-reqwest-manual-redirect` | `hygiea-http-client`（`manual-redirect`，带上 `reqwest`） | 跳转由 hygiea 自己跟随：单个请求能关掉跟随，跟随时把中途设的 cookie 带到下一跳，响应里有经过的每一跳和收到的 cookie，给爬虫、接口调试这类调用方用 |
 | `grpc-tonic` | `hygiea-grpc`（`tonic`） | `hygiea::grpc::TonicComponent` |
 | `aws-s3` | `hygiea-aws`（`s3`） | `hygiea::aws::AwsS3Component`，在 `Resources` 中提供 `AwsS3Store` |
 | `aws-sdk-env` | `hygiea-aws`（`sdk-env`） | 客户端可以设 `use_sdk_env`：没写的项由 SDK 从环境加载（`AWS_*` 环境变量、`~/.aws`、实例凭证），连 AWS 时用。引入 aws-config |
@@ -445,6 +446,8 @@ pub enum LegacyErrors {
 | `99910122` | `HttpClientErr::NonSuccessStatus` | Http {{ status }}: {{ method }} {{ url }} |
 | `99910123` | `HttpClientErr::WriteFailed` | Write response body failed |
 | `99910124` | `HttpClientErr::DecodeFailed` | Http response decode failed: {{ method }} {{ url }} |
+| `99910125` | `HttpClientErr::TooManyRedirects` | Too many redirects (max {{ max }}): {{ method }} {{ url }} |
+| `99910126` | `HttpClientErr::InvalidRedirect` | Invalid redirect location {{ location }}: {{ method }} {{ url }} |
 | `99910201` | `S3Err::BucketNotFound` | S3 bucket not found: {{ client }} {{ bucket }} |
 | `99910202` | `S3Err::BucketNotConfigured` | S3 bucket not configured: {{ client }} {{ bucket }} |
 | `99910203` | `S3Err::BucketCreateFailed` | S3 bucket create failed: {{ client }} {{ bucket }} |

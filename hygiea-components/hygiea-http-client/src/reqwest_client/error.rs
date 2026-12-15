@@ -68,6 +68,18 @@ pub enum HttpClientErr {
     /// 原始的 io 错误挂在 source 上
     #[error(err_code = "23", err_tpl = "Write response body failed")]
     WriteFailed,
+    /// （feature `manual-redirect`）跟随跳转超过 `max_redirects`。`urls` 是走过的地址（第一个打码过）
+    #[error(
+        err_code = "25",
+        err_tpl = "Too many redirects (max {{ max }}): {{ method }} {{ url }}"
+    )]
+    TooManyRedirects,
+    /// （feature `manual-redirect`）3xx 的 `Location` 拼不成能发的地址（不是合法的 URL、不是 http / https）
+    #[error(
+        err_code = "26",
+        err_tpl = "Invalid redirect location {{ location }}: {{ method }} {{ url }}"
+    )]
+    InvalidRedirect,
 }
 
 // ---------------- 构造函数 ----------------
@@ -137,6 +149,29 @@ pub(super) fn non_success_status(
         "method": method.as_str(),
         "url": url,
         "body": body,
+    })
+}
+
+/// 跟随跳转超过上限。`url` 是最初的地址（打码过），`urls` 是走过的全部地址
+#[cfg(feature = "manual-redirect")]
+pub(super) fn too_many_redirects(method: &Method, url: &str, status: StatusCode, max: usize, urls: &[String]) -> HyErr {
+    err!(HttpClientErr::TooManyRedirects, {
+        "method": method.as_str(),
+        "url": url,
+        "status": status.as_u16(),
+        "max": max,
+        "urls": urls,
+    })
+}
+
+/// 3xx 的 `Location` 用不了
+#[cfg(feature = "manual-redirect")]
+pub(super) fn invalid_redirect(method: &Method, url: &str, status: StatusCode, location: &str) -> HyErr {
+    err!(HttpClientErr::InvalidRedirect, {
+        "method": method.as_str(),
+        "url": url,
+        "status": status.as_u16(),
+        "location": location,
     })
 }
 

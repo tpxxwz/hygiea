@@ -29,6 +29,9 @@ debug-log = ["reqwest"]
 # 原样发、原样收：Content-Type 任意写、内容原样发出（VerbatimRaw），非 2xx 按正常响应返回（RequestConfig::non_success_as_err），
 # 给接口调试、测试工具这类调用方用
 verbatim = ["reqwest"]
+# 跳转由本模块自己跟随：单个请求能关掉跟随（RequestConfig::follow_redirects），跟随时按 Domain、Path 把中途设的 cookie 带到下一跳，
+# 响应里有经过的每一跳（HttpResponse::redirects）和这次收到的 cookie（HttpResponse::cookie）。给爬虫、接口调试这类调用方用
+manual-redirect = ["reqwest"]
 
 [dependencies]
 hygiea-core = { workspace = true, features = ["app", "redact"] }

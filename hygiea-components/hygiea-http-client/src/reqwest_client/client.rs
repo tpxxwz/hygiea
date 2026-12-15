@@ -135,7 +135,8 @@ pub struct ReqwestConfig {
     /// 所以宁可返回 `None` 也不给一个错的数
     pub transparent_compression: bool,
 
-    /// 重定向跟随上限，`0` = 不跟随、3xx 原样返回，超出上限报错
+    /// 重定向跟随上限，`0` = 不跟随、3xx 原样返回，超出上限报错。
+    /// 开了 feature `manual-redirect` 时由本模块自己跟随，上限的意思不变，见 [`RequestConfig::follow_redirects`](super::RequestConfig::follow_redirects)
     pub max_redirects: usize,
     /// 跟随重定向时把上一跳的 URL 写进 `Referer` 头，降级到 http 时不写
     pub referer: bool,
@@ -228,6 +229,9 @@ pub struct ReqwestClient {
     /// debug 日志的状态（client 级默认头、两个开关），所有 clone 共享，见 debug.rs
     #[cfg(feature = "debug-log")]
     pub(super) debug: std::sync::Arc<super::debug::DebugState>,
+    /// （feature `manual-redirect`）自己跟随跳转用的配置
+    #[cfg(feature = "manual-redirect")]
+    pub(super) redirect: super::redirect::RedirectSettings,
 }
 
 /// 把配置铺到 reqwest 原生的 `ClientBuilder` 上。不对外：原生的 `Client` 用不了本模块的 `send`
@@ -239,13 +243,21 @@ fn client_builder(config: ReqwestConfig) -> Result<ClientBuilder> {
     if !config.transparent_compression {
         builder = builder.gzip(false).brotli(false).zstd(false).deflate(false);
     }
-    if config.max_redirects == 0 {
-        builder = builder.redirect(Policy::none());
-    } else if config.max_redirects != 10 {
-        builder = builder.redirect(Policy::limited(config.max_redirects));
+    // manual-redirect 下 reqwest 不跟随，跳转和 Referer 由 redirect.rs 自己处理
+    #[cfg(feature = "manual-redirect")]
+    {
+        builder = builder.redirect(Policy::none()).referer(false);
     }
-    if !config.referer {
-        builder = builder.referer(false);
+    #[cfg(not(feature = "manual-redirect"))]
+    {
+        if config.max_redirects == 0 {
+            builder = builder.redirect(Policy::none());
+        } else if config.max_redirects != 10 {
+            builder = builder.redirect(Policy::limited(config.max_redirects));
+        }
+        if !config.referer {
+            builder = builder.referer(false);
+        }
     }
 
     if let Some(ua) = config.user_agent {
@@ -305,6 +317,12 @@ impl ConfigResource for ReqwestClient {
                 config.user_agent.clone(),
                 config.default_headers.clone(),
             )?,
+            #[cfg(feature = "manual-redirect")]
+            redirect: super::redirect::RedirectSettings {
+                max_redirects: config.max_redirects,
+                referer: config.referer,
+                cookie_store: config.cookie_store,
+            },
         })
     }
 }

@@ -114,6 +114,8 @@ impl<Params: serde::Serialize, Req: IntoBody> RequestConfig<Params, Req> {
     ) -> Result<Result<(SendCtx, reqwest::Response), SendFailure>> {
         // into_request 会消费 self，日志要用的东西先取出来
         let (enable_logging, failed_log_level) = (self.enable_logging, self.failed_log_level);
+        #[cfg(feature = "manual-redirect")]
+        let follow_redirects = self.follow_redirects;
         let method = self.method.clone();
 
         // 发出之前逐项检查，报第一个有问题的部分。这些都是调用方参数的问题，直接把错误还给调用方，
@@ -176,6 +178,10 @@ impl<Params: serde::Serialize, Req: IntoBody> RequestConfig<Params, Req> {
             #[cfg(feature = "debug-log")]
             debug: debug_draft.map(|draft| draft.finish(&request, &client.debug)),
             sent_at: Instant::now(),
+            #[cfg(feature = "manual-redirect")]
+            redirects: Vec::new(),
+            #[cfg(feature = "manual-redirect")]
+            final_url: None,
         };
         if !ctx.debug_start()? && enable_logging {
             log_start(&Start {
@@ -183,10 +189,27 @@ impl<Params: serde::Serialize, Req: IntoBody> RequestConfig<Params, Req> {
                 req: ctx.req_fields(),
             });
         }
-        Ok(match client.inner.execute(request).await {
+        #[cfg(not(feature = "manual-redirect"))]
+        return Ok(match client.inner.execute(request).await {
             Ok(resp) => Ok((ctx, resp)),
             Err(e) => Err(ctx.transport_failed(e, None)?),
-        })
+        });
+        #[cfg(feature = "manual-redirect")]
+        {
+            use super::redirect::{FollowFailed, Followed, execute};
+            let follow = follow_redirects && client.redirect.max_redirects > 0;
+            let mut ctx = ctx;
+            let shown_url = ctx.url.clone();
+            return Ok(match execute(client, request, follow, &shown_url).await {
+                Ok(Followed { resp, hops }) => {
+                    ctx.final_url = Some(resp.url().clone());
+                    ctx.redirects = hops;
+                    Ok((ctx, resp))
+                }
+                Err(FollowFailed::Transport(e, status)) => Err(ctx.transport_failed(e, status)?),
+                Err(FollowFailed::Redirect(err, status)) => Err(ctx.redirect_failed(err, status)?),
+            });
+        }
     }
 }
 
@@ -309,6 +332,12 @@ pub(super) struct SendCtx {
     debug: Option<super::debug::DebugCtx>,
     /// 请求发出的时刻，从这里算耗时
     pub(super) sent_at: Instant,
+    /// （feature `manual-redirect`）跟随跳转经过的每一跳，放进响应
+    #[cfg(feature = "manual-redirect")]
+    pub(super) redirects: Vec<super::RedirectHop>,
+    /// （feature `manual-redirect`）最后一跳的实际地址，发出去之前是 `None`
+    #[cfg(feature = "manual-redirect")]
+    pub(super) final_url: Option<Url>,
 }
 
 impl SendCtx {
@@ -378,6 +407,10 @@ impl SendCtx {
             url: self.url.clone(),
             elapsed: self.sent_at.elapsed(),
             body,
+            #[cfg(feature = "manual-redirect")]
+            redirects: self.redirects.clone(),
+            #[cfg(feature = "manual-redirect")]
+            final_url: self.final_url.clone().unwrap_or_else(|| self.url.clone()),
         }
     }
 
@@ -398,6 +431,28 @@ impl SendCtx {
         if !self.debug_end(Some(level), "http call failed", status, None, Some(&err))? {
             let failure = Failure {
                 status,
+                elapsed_ms: Some(self.sent_at.elapsed().as_millis()),
+                error: Some(&err),
+                ..Failure::new(&self.method, self.req_fields())
+            };
+            log_failed(level, "http call failed", &failure);
+        }
+        Ok(SendFailure { err, stage })
+    }
+
+    /// （feature `manual-redirect`）跟随跳转出了问题（超过上限、`Location` 用不了）：打失败日志，
+    /// 阶段算 [`FailStage::Transport`]（没拿到完整响应），`status` 是出问题那一跳的 3xx
+    #[cfg(feature = "manual-redirect")]
+    pub(super) fn redirect_failed(&self, err: HyErr, status: StatusCode) -> Result<SendFailure> {
+        let stage = FailStage::Transport {
+            timeout: false,
+            connect: false,
+            status: Some(status),
+        };
+        let level = self.failed_log_level;
+        if !self.debug_end(Some(level), "http call failed", Some(status), None, Some(&err))? {
+            let failure = Failure {
+                status: Some(status),
                 elapsed_ms: Some(self.sent_at.elapsed().as_millis()),
                 error: Some(&err),
                 ..Failure::new(&self.method, self.req_fields())

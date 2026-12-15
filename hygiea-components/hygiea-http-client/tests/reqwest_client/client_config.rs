@@ -1,5 +1,6 @@
 //! `ReqwestConfig` 的各个选项在真实请求上的效果
 
+#[cfg(not(feature = "manual-redirect"))]
 use std::error::Error as _;
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -143,6 +144,8 @@ mod redirects {
     }
 
     /// 超过上限报 HttpClientErr::RequestFailed，原因是 reqwest 的重定向错误
+    /// （开了 manual-redirect 时报 TooManyRedirects，见 redirect.rs）
+    #[cfg(not(feature = "manual-redirect"))]
     #[tokio::test]
     async fn exceeding_limit_is_error() {
         let base = redirect_server().await;

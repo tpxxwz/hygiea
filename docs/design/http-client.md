@@ -56,8 +56,9 @@ cfg.send(sender)
 dispatch(cfg, client)                                   两条路共用
  ├─ 发出之前（外层 Err，不打日志）：URL → 日志预览（params / body 打码）→ params 编码 → into_request（认证头、body）→ build
  ├─ 打 http call start
- └─ client.execute
+ └─ client.execute（开了 manual-redirect 时是 redirect::execute，见第 5 节）
      ├─ 失败 → 内层 Err：SendCtx::transport_failed → SendFailure { Transport }
+     │          跟随跳转本身出错（manual-redirect）：SendCtx::redirect_failed → SendFailure { Transport }
      └─ 成功 → (SendCtx, 响应头已到的 Response)
 ```
 
@@ -129,3 +130,33 @@ body_text    = is_text_content_type ? decode_charset : "<N bytes ..>"
 - 接进发送流程：要用的东西在 `dispatch` 里算好放进 `SendCtx::debug`，各出口先调 `debug_start` / `debug_end`，
   返回 false（不是 debug）才打原来的日志
 - 序列化失败返回 `JsonError`，一路传给 `send`
+
+## 5. 自己跟随跳转（`manual-redirect` feature）
+
+规则和用法在 `redirect.rs` 的模块文档、`RequestConfig::follow_redirects`、`HttpResponse::redirects` / `final_url` / `cookie` 上。这里讲为什么这样做。
+
+为什么不交给 reqwest：reqwest 的跳转策略只能建 client 时定，单个请求改不了；跟随的过程在它内部，中间几跳的响应（包括 `Set-Cookie`）拿不到，
+没开 `cookie_store` 时中途设的 cookie 也不会带到下一跳，表单登录 302 设会话再跳到首页这类流程就会丢掉会话。
+开 `cookie_store` 又是整个 client 共用一个罐子，不同账号的会话会混在一起。
+
+为什么做成 feature：不需要的调用方（普通服务调接口）保持 reqwest 原来的行为，不多编一份跳转逻辑。
+开了以后 reqwest 设成 `Policy::none()`、`referer(false)`，跳转、`Referer` 都由 `redirect::execute` 处理，`max_redirects`、`referer` 两个配置项的意思不变。
+
+`redirect::execute` 替换的只是 `dispatch` 里 `client.execute` 那一步：发出之前的检查、start 日志、之后的读 body、解码、成功失败日志都不变，
+所以重试、`non_success_as_err`、各种解码器和跟随跳转可以任意组合。重试包在整次发送外面，重试时整条跳转从头再走。
+
+下一跳的请求怎么来：发出去会消费 `reqwest::Request`，所以每跳发之前先 `try_clone` 一份。改成 GET 的不需要它（新建一个没有 body 的请求，头沿用）；
+307、308 要原样重发，`try_clone` 是 `None`（body 是流）时重发不了，按这个 3xx 返回，和 reqwest 自己的处理一致。
+
+cookie：没开 `cookie_store` 时每次发送新建一个 reqwest 的 `Jar`（底层 cookie_store，按 RFC 6265 处理 Domain、Path、Secure、过期），只在这一次发送里用。
+罐子给的 cookie 和请求自己带的 `Cookie` 头按名字合并：调用方自己带的会话照样发，同名的以服务端刚设的为准。
+开了 `cookie_store` 时每一跳都经过 client 的罐子，不再另建。`HttpResponse::cookie` 只按名字看每一跳的 `Set-Cookie`，不管 Domain、Path，
+给「登录后把会话取出来存起来」这种用法；要按规则带的话交给罐子。
+
+`url` 和 `final_url` 分开：`url` 是打码过的、日志和错误里用的地址，跟随后的地址来自服务端的 `Location`，可能把 params 原文带过去
+（测试 `masked_query_survives_redirect` 就是这种情况），放进 `url` 会让打码失效，所以最终地址另放 `final_url`，并在文档上写明不打码。
+`RedirectHop` 的第一跳用打码过的地址，后面几跳是 `Location` 原样。
+
+跳转本身的错误（超过上限、`Location` 用不了）报 `TooManyRedirects`、`InvalidRedirect`，阶段算 `FailStage::Transport`（没拿到能交给调用方的响应），
+`status` 是出问题那一跳的 3xx；不加新的 `FailStage` 变体，免得已有的穷举 match 编译不过。
+

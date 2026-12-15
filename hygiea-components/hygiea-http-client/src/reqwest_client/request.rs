@@ -54,6 +54,11 @@ pub struct RequestConfig<Params = (), Req = ()> {
     /// 打的是成功日志（带状态码）；带重试时不交给 [`Retry`](super::Retry)，直接返回
     #[cfg(feature = "verbatim")]
     pub non_success_as_err: bool,
+    /// （feature `manual-redirect`）3xx 跟不跟随，默认 `true`：按 [`ReqwestConfig::max_redirects`](super::ReqwestConfig::max_redirects)
+    /// 跟随，前面几跳设的 cookie 带到下一跳，经过的每一跳在 [`HttpResponse::redirects`] 里。`false` 时 3xx 原样返回。
+    /// 规则见 `redirect.rs` 的模块文档。client 的 `max_redirects` 是 0 时一律不跟随
+    #[cfg(feature = "manual-redirect")]
+    pub follow_redirects: bool,
 }
 
 impl RequestConfig {
@@ -96,6 +101,8 @@ impl<Params: serde::Serialize, Req: IntoBody> RequestConfig<Params, Req> {
             failed_log_level: FailedLogLevel::Warn,
             #[cfg(feature = "verbatim")]
             non_success_as_err: true,
+            #[cfg(feature = "manual-redirect")]
+            follow_redirects: true,
         }
     }
 
@@ -135,6 +142,13 @@ impl<Params: serde::Serialize, Req: IntoBody> RequestConfig<Params, Req> {
     #[cfg(feature = "verbatim")]
     pub fn non_success_as_err(mut self, enable: bool) -> Self {
         self.non_success_as_err = enable;
+        self
+    }
+
+    /// （feature `manual-redirect`）3xx 跟不跟随，见 [`RequestConfig::follow_redirects`] 字段
+    #[cfg(feature = "manual-redirect")]
+    pub fn follow_redirects(mut self, follow: bool) -> Self {
+        self.follow_redirects = follow;
         self
     }
 
@@ -196,11 +210,19 @@ pub struct HttpResponse<Resp = Bytes> {
     pub headers: HeaderMap,
     /// 实际发出的请求地址，params 里标了 `#[redact(..)]` 的字段已经打码，和日志、错误里的一致，
     /// 可以放心打印。跟随了重定向时仍是最初发出的地址，不是最终跳到的地址
+    /// （开了 feature `manual-redirect` 时最终的地址在 [`HttpResponse::final_url`]）
     pub url: Url,
     /// 发出请求到 body 交给调用方的耗时，和日志里的 `elapsed_ms` 是同一个值：
     /// 读完整个 body 的类型（`Json`、`Bytes`……）算到读完为止，[`BodyStream`](super::BodyStream) 算到收到响应头为止
     pub elapsed: Duration,
     pub body: Resp,
+    /// （feature `manual-redirect`）跟随跳转时前面经过的每一跳，按顺序；没跳转是空的
+    #[cfg(feature = "manual-redirect")]
+    pub redirects: Vec<super::RedirectHop>,
+    /// （feature `manual-redirect`）最后一跳实际发出的地址，没跳转时就是发出的地址。
+    /// 不打码：params 原文、服务端 `Location` 里的内容都原样在里面，不要直接打进日志
+    #[cfg(feature = "manual-redirect")]
+    pub final_url: Url,
 }
 
 impl<Resp> HttpResponse<Resp> {
@@ -212,6 +234,14 @@ impl<Resp> HttpResponse<Resp> {
     /// 取单个响应头的文本值；没有这个头，或者值不是合法文本时返回 `None`。同名多值时取第一个
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers.get(name).and_then(|v| v.to_str().ok())
+    }
+
+    /// （feature `manual-redirect`）这次请求收到的名为 `name` 的 cookie 的值：每一跳的 `Set-Cookie` 按顺序看，后面设的覆盖前面的
+    /// （包括跟随跳转时中途那一跳设的）；没有是 `None`。只看名字，不管 Domain、Path
+    #[cfg(feature = "manual-redirect")]
+    pub fn cookie(&self, name: &str) -> Option<&str> {
+        let all = self.redirects.iter().map(|hop| &hop.headers).chain(std::iter::once(&self.headers));
+        all.flat_map(super::redirect::set_cookie_pairs).filter(|(cookie, _)| *cookie == name).map(|(_, value)| value).last()
     }
 }
 
@@ -517,6 +547,10 @@ mod tests {
                 url: Url::parse("http://127.0.0.1/r").unwrap(),
                 elapsed: Duration::from_millis(12),
                 body: Bytes::from_static(body),
+                #[cfg(feature = "manual-redirect")]
+                redirects: Vec::new(),
+                #[cfg(feature = "manual-redirect")]
+                final_url: Url::parse("http://127.0.0.1/r").unwrap(),
             }
         }
 
